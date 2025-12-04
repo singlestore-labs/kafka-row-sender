@@ -145,18 +145,17 @@ class TestValidateOptionalSqlIdentifier:
         )
         assert settings.kafka_key_column == "user_id"
 
-    def test_empty_kafka_key_column_raises_error(self) -> None:
-        """Test that empty (not None) kafka_key_column raises ValidationError."""
-        with pytest.raises(ValidationError) as exc_info:
-            Settings(
-                db_user="user",
-                db_password="pass",
-                db_name="mydb",
-                source_table="mytable",
-                kafka_topic="mytopic",
-                kafka_key_column="",
-            )
-        assert "Identifier cannot be empty" in str(exc_info.value)
+    def test_empty_kafka_key_column_becomes_none(self) -> None:
+        """Test that empty kafka_key_column is converted to None."""
+        settings = Settings(
+            db_user="user",
+            db_password="pass",
+            db_name="mydb",
+            source_table="mytable",
+            kafka_topic="mytopic",
+            kafka_key_column="",
+        )
+        assert settings.kafka_key_column is None
 
 
 class TestValidateBatchSize:

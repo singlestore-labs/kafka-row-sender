@@ -4,8 +4,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from kafka_row_sender.config import Settings
-from kafka_row_sender.db import Database, _quote_identifier
+from kafka_row_sender.config import InitSettings, Settings
+from kafka_row_sender.db import (
+    Database,
+    InitResult,
+    InitStatus,
+    _quote_identifier,
+    init_tables,
+)
 
 
 class TestQuoteIdentifier:
@@ -473,3 +479,193 @@ class TestUpdateOutboxError:
         # First param is the error message
         error_in_call = call_args[0]
         assert len(error_in_call) == 1000
+
+
+class TestInitResult:
+    """Tests for the InitResult dataclass."""
+
+    def test_all_existed_true(self) -> None:
+        """Test all_existed returns True when both tables existed."""
+        result = InitResult(
+            watermark_status=InitStatus.ALREADY_EXISTS,
+            outbox_status=InitStatus.ALREADY_EXISTS,
+        )
+        assert result.all_existed is True
+        assert result.any_created is False
+
+    def test_all_existed_false_when_watermark_created(self) -> None:
+        """Test all_existed returns False when watermark was created."""
+        result = InitResult(
+            watermark_status=InitStatus.CREATED,
+            outbox_status=InitStatus.ALREADY_EXISTS,
+        )
+        assert result.all_existed is False
+        assert result.any_created is True
+
+    def test_all_existed_false_when_outbox_created(self) -> None:
+        """Test all_existed returns False when outbox was created."""
+        result = InitResult(
+            watermark_status=InitStatus.ALREADY_EXISTS,
+            outbox_status=InitStatus.CREATED,
+        )
+        assert result.all_existed is False
+        assert result.any_created is True
+
+    def test_any_created_true_when_both_created(self) -> None:
+        """Test any_created returns True when both tables were created."""
+        result = InitResult(
+            watermark_status=InitStatus.CREATED,
+            outbox_status=InitStatus.CREATED,
+        )
+        assert result.all_existed is False
+        assert result.any_created is True
+
+
+class TestInitTables:
+    """Tests for the init_tables function."""
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_creates_both_tables_when_missing(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that both tables are created when they don't exist."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_connect.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        # Both tables don't exist
+        mock_cursor.fetchone.side_effect = [(0,), (0,)]
+
+        result = init_tables(mock_init_settings)
+
+        assert result.watermark_status == InitStatus.CREATED
+        assert result.outbox_status == InitStatus.CREATED
+        # Check that CREATE TABLE was called twice
+        create_calls = [
+            call
+            for call in mock_cursor.execute.call_args_list
+            if "CREATE ROWSTORE TABLE" in str(call)
+        ]
+        assert len(create_calls) == 2
+        mock_conn.close.assert_called_once()
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_skips_existing_tables(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that existing tables are not recreated."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_connect.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        # Both tables exist
+        mock_cursor.fetchone.side_effect = [(1,), (1,)]
+
+        result = init_tables(mock_init_settings)
+
+        assert result.watermark_status == InitStatus.ALREADY_EXISTS
+        assert result.outbox_status == InitStatus.ALREADY_EXISTS
+        assert result.all_existed is True
+        # Only SELECT queries should be called (no CREATE)
+        create_calls = [
+            call
+            for call in mock_cursor.execute.call_args_list
+            if "CREATE ROWSTORE TABLE" in str(call)
+        ]
+        assert len(create_calls) == 0
+        mock_conn.close.assert_called_once()
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_creates_only_missing_watermark_table(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that only missing watermark table is created."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_connect.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        # Watermark doesn't exist, outbox exists
+        mock_cursor.fetchone.side_effect = [(0,), (1,)]
+
+        result = init_tables(mock_init_settings)
+
+        assert result.watermark_status == InitStatus.CREATED
+        assert result.outbox_status == InitStatus.ALREADY_EXISTS
+        # Only one CREATE TABLE should be called
+        create_calls = [
+            call
+            for call in mock_cursor.execute.call_args_list
+            if "CREATE ROWSTORE TABLE" in str(call)
+        ]
+        assert len(create_calls) == 1
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_creates_only_missing_outbox_table(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that only missing outbox table is created."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_connect.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        # Watermark exists, outbox doesn't exist
+        mock_cursor.fetchone.side_effect = [(1,), (0,)]
+
+        result = init_tables(mock_init_settings)
+
+        assert result.watermark_status == InitStatus.ALREADY_EXISTS
+        assert result.outbox_status == InitStatus.CREATED
+        # Only one CREATE TABLE should be called
+        create_calls = [
+            call
+            for call in mock_cursor.execute.call_args_list
+            if "CREATE ROWSTORE TABLE" in str(call)
+        ]
+        assert len(create_calls) == 1
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_raises_on_connection_failure(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that RuntimeError is raised when connection fails."""
+        mock_connect.side_effect = Exception("Connection refused")
+
+        with pytest.raises(RuntimeError, match="Cannot connect to database"):
+            init_tables(mock_init_settings)
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_closes_connection_on_success(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that connection is closed after successful init."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_connect.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cursor.fetchone.side_effect = [(0,), (0,)]
+
+        init_tables(mock_init_settings)
+
+        mock_conn.close.assert_called_once()
+
+    @patch("kafka_row_sender.db.s2.connect")
+    def test_closes_connection_on_error(
+        self, mock_connect: MagicMock, mock_init_settings: InitSettings
+    ) -> None:
+        """Test that connection is closed even when an error occurs."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_connect.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cursor.fetchone.side_effect = Exception("Query failed")
+
+        with pytest.raises(Exception, match="Query failed"):
+            init_tables(mock_init_settings)
+
+        mock_conn.close.assert_called_once()

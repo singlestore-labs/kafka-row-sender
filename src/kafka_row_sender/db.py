@@ -1,14 +1,164 @@
 """Database operations for SingleStoreDB."""
 
+from __future__ import annotations
+
 import logging
-from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
+from dataclasses import dataclass
+from enum import Enum
+from typing import TYPE_CHECKING, Any
 
 import singlestoredb as s2
 
-from kafka_row_sender.config import Settings
 from kafka_row_sender.serializers import RowSerializer
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from kafka_row_sender.config import InitSettings, Settings
+
+
+class InitStatus(Enum):
+    """Status of table initialization."""
+
+    CREATED = "created"
+    ALREADY_EXISTS = "already_exists"
+
+
+@dataclass
+class InitResult:
+    """Result of table initialization."""
+
+    watermark_status: InitStatus
+    outbox_status: InitStatus
+
+    @property
+    def all_existed(self) -> bool:
+        """Return True if both tables already existed."""
+        return (
+            self.watermark_status == InitStatus.ALREADY_EXISTS
+            and self.outbox_status == InitStatus.ALREADY_EXISTS
+        )
+
+    @property
+    def any_created(self) -> bool:
+        """Return True if any table was created."""
+        return (
+            self.watermark_status == InitStatus.CREATED or self.outbox_status == InitStatus.CREATED
+        )
+
+
+# SQL schema for infrastructure tables
+WATERMARK_TABLE_SQL = """
+CREATE ROWSTORE TABLE IF NOT EXISTS {table_name} (
+    source_table VARCHAR(255) NOT NULL PRIMARY KEY,
+    last_watermark_id BIGINT NOT NULL DEFAULT 0,
+    updated_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+)
+"""
+
+OUTBOX_TABLE_SQL = """
+CREATE ROWSTORE TABLE IF NOT EXISTS {table_name} (
+    source_table VARCHAR(255) NOT NULL,
+    source_watermark_id BIGINT NOT NULL,
+    kafka_topic VARCHAR(255) NOT NULL,
+    kafka_key VARCHAR(255),
+    payload JSON NOT NULL,
+    created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6),
+    retry_count INT NOT NULL DEFAULT 0,
+    last_error TEXT,
+    PRIMARY KEY (source_table, source_watermark_id),
+    KEY idx_created_at (created_at)
+)
+"""
+
+
+def init_tables(config: InitSettings) -> InitResult:
+    """
+    Initialize the infrastructure tables for kafka-row-sender.
+
+    Creates the watermark and outbox tables if they don't exist.
+
+    Parameters
+    ----------
+    config : InitSettings
+        Configuration containing database connection and table names.
+
+    Returns
+    -------
+    InitResult
+        Result indicating whether each table was created or already existed.
+
+    Raises
+    ------
+    RuntimeError
+        If the database cannot be reached or table creation fails.
+    """
+    logger = logging.getLogger(__name__)
+    connection_params = {
+        "host": config.db_host,
+        "port": config.db_port,
+        "user": config.db_user,
+        "password": config.db_password,
+        "database": config.db_name,
+        "autocommit": True,
+        "connect_timeout": config.db_connect_timeout,
+    }
+
+    try:
+        conn = s2.connect(**connection_params)
+    except Exception as e:
+        raise RuntimeError(f"Cannot connect to database '{config.db_name}': {e}") from e
+
+    try:
+        with conn.cursor() as cursor:
+            # Check if watermark table exists
+            cursor.execute(
+                """
+                SELECT COUNT(*)
+                FROM information_schema.tables
+                WHERE table_schema = %s AND table_name = %s
+                """,
+                (config.db_name, config.watermark_table),
+            )
+            watermark_exists = cursor.fetchone()[0] > 0
+
+            # Check if outbox table exists
+            cursor.execute(
+                """
+                SELECT COUNT(*)
+                FROM information_schema.tables
+                WHERE table_schema = %s AND table_name = %s
+                """,
+                (config.db_name, config.outbox_table),
+            )
+            outbox_exists = cursor.fetchone()[0] > 0
+
+            # Create tables if needed
+            if watermark_exists:
+                watermark_status = InitStatus.ALREADY_EXISTS
+                logger.info(f"Table '{config.watermark_table}' already exists")
+            else:
+                quoted_watermark = _quote_identifier(config.watermark_table)
+                cursor.execute(WATERMARK_TABLE_SQL.format(table_name=quoted_watermark))
+                watermark_status = InitStatus.CREATED
+                logger.info(f"Created table '{config.watermark_table}'")
+
+            if outbox_exists:
+                outbox_status = InitStatus.ALREADY_EXISTS
+                logger.info(f"Table '{config.outbox_table}' already exists")
+            else:
+                quoted_outbox = _quote_identifier(config.outbox_table)
+                cursor.execute(OUTBOX_TABLE_SQL.format(table_name=quoted_outbox))
+                outbox_status = InitStatus.CREATED
+                logger.info(f"Created table '{config.outbox_table}'")
+
+            return InitResult(
+                watermark_status=watermark_status,
+                outbox_status=outbox_status,
+            )
+    finally:
+        conn.close()
 
 
 def _quote_identifier(name: str) -> str:

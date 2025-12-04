@@ -88,36 +88,32 @@ def setup_database() -> None:
         )
     """)
 
-    # Create outbox infrastructure tables
-    # Using rowstore for transactional workload
-    cursor.execute("""
-        CREATE ROWSTORE TABLE kafka_row_sender_watermark (
-            source_table VARCHAR(255) NOT NULL PRIMARY KEY,
-            last_watermark_id BIGINT NOT NULL DEFAULT 0,
-            updated_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
-        )
-    """)
-
-    # Use rowstore for transactional workload
-    # Primary key on (source_table, source_watermark_id) ensures uniqueness
-    cursor.execute("""
-        CREATE ROWSTORE TABLE kafka_row_sender_outbox (
-            source_table VARCHAR(255) NOT NULL,
-            source_watermark_id BIGINT NOT NULL,
-            kafka_topic VARCHAR(255) NOT NULL,
-            kafka_key VARCHAR(255),
-            payload JSON NOT NULL,
-            created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6),
-            retry_count INT NOT NULL DEFAULT 0,
-            last_error TEXT,
-            PRIMARY KEY (source_table, source_watermark_id),
-            KEY idx_created_at (created_at)
-        )
-    """)
-
     conn.commit()
     cursor.close()
     conn.close()
+
+    # Use kafka-row-sender init to create infrastructure tables
+    print("  Initializing infrastructure tables with 'kafka-row-sender init'...")
+    env = os.environ.copy()
+    env.update(
+        {
+            "KAFKA_ROW_SENDER_DB_HOST": DB_HOST,
+            "KAFKA_ROW_SENDER_DB_PORT": str(DB_PORT),
+            "KAFKA_ROW_SENDER_DB_USER": DB_USER,
+            "KAFKA_ROW_SENDER_DB_PASSWORD": DB_PASSWORD,
+            "KAFKA_ROW_SENDER_DB_NAME": DB_NAME,
+        }
+    )
+    result = subprocess.run(
+        ["uv", "run", "kafka-row-sender", "init"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        print(f"  ERROR: init failed: {result.stderr}")
+        sys.exit(1)
+    print(f"  {result.stdout.strip()}")
     print(f"  Created database '{DB_NAME}' with tables")
 
 

@@ -6,7 +6,22 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from kafka_row_sender.config import Settings
+from kafka_row_sender.config import InitSettings, Settings
+
+
+@pytest.fixture
+def mock_init_settings() -> InitSettings:
+    """Create an InitSettings instance with test values."""
+    return InitSettings(
+        db_host="localhost",
+        db_port=3306,
+        db_user="test_user",
+        db_password="test_password",
+        db_name="test_db",
+        db_connect_timeout=10,
+        watermark_table="test_watermark",
+        outbox_table="test_outbox",
+    )
 
 
 @pytest.fixture

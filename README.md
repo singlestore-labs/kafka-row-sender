@@ -79,20 +79,45 @@ cp .env.example .env
 
 ## Database Setup
 
-Before running kafka-row-sender, create the required infrastructure tables:
+Before running kafka-row-sender, create the required infrastructure tables using the built-in `init` command:
 
 ```bash
-# Connect to your database and run the init script
-singlestore -u <user> -p<password> <database> < scripts/init_db.sql
+# Set the required environment variables
+export KAFKA_ROW_SENDER_DB_USER=<user>
+export KAFKA_ROW_SENDER_DB_PASSWORD=<password>
+export KAFKA_ROW_SENDER_DB_NAME=<database>
+
+# Initialize the infrastructure tables
+kafka-row-sender init
 ```
+
+This creates two tables:
+- `kafka_row_sender_watermark` - Tracks the last processed row for each source table
+- `kafka_row_sender_outbox` - Stores rows pending delivery to Kafka
+
+If the tables already exist, the command prints a message and exits without error.
 
 Your source table must have an auto-increment column (default: `WatermarkId`) that kafka-row-sender uses to track which rows have been processed.
 
 ## Usage
 
+kafka-row-sender provides two commands:
+
+### Initialize Database Tables
+
+```bash
+# Initialize the infrastructure tables (only needs to be run once)
+kafka-row-sender init
+```
+
+### Run the Service
+
 ```bash
 # Run with uv
 uv run kafka-row-sender
+
+# Or explicitly use the 'run' subcommand
+uv run kafka-row-sender run
 
 # Or if installed with pip
 kafka-row-sender

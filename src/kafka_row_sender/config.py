@@ -4,6 +4,78 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class InitSettings(BaseSettings):
+    """
+    Minimal settings for the `init` command.
+
+    Only database connection settings are required to initialize the
+    infrastructure tables.
+
+    Attributes
+    ----------
+    db_host : str
+        Database hostname.
+    db_port : int
+        Database port number.
+    db_user : str
+        Database username.
+    db_password : str
+        Database password.
+    db_name : str
+        Database name.
+    db_connect_timeout : int
+        Database connection timeout in seconds.
+    watermark_table : str
+        Name of the table used to store watermark tracking information.
+    outbox_table : str
+        Name of the table used to store pending outbox messages.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="KAFKA_ROW_SENDER_",
+        env_file=(".env", ".env.local"),
+        env_file_encoding="utf-8",
+        extra="ignore",  # Ignore extra fields from env (e.g., kafka settings)
+    )
+
+    # Database (SingleStoreDB)
+    db_host: str = "localhost"
+    db_port: int = 3306
+    db_user: str
+    db_password: str
+    db_name: str
+    db_connect_timeout: int = 10  # seconds
+
+    # Internal table configuration
+    watermark_table: str = "kafka_row_sender_watermark"
+    outbox_table: str = "kafka_row_sender_outbox"
+
+    @field_validator("db_name", "watermark_table", "outbox_table")
+    @classmethod
+    def validate_init_sql_identifier(cls, v: str) -> str:
+        """
+        Validate that the value is a non-empty SQL identifier.
+
+        Parameters
+        ----------
+        v : str
+            The value to validate.
+
+        Returns
+        -------
+        str
+            The validated value.
+
+        Raises
+        ------
+        ValueError
+            If the value is empty.
+        """
+        if not v or not v.strip():
+            raise ValueError("Identifier cannot be empty")
+        return v
+
+
 class Settings(BaseSettings):
     """
     Application settings loaded from environment variables.
