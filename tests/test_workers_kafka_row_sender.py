@@ -124,7 +124,10 @@ class TestKafkaRowSenderWorkerRunIteration:
         worker = KafkaRowSenderWorker(mock_db, mock_producer, mock_settings, stop_event)
         worker._run_iteration()
 
-        mock_db.fetch_outbox_batch.assert_called_once_with(mock_settings.kafka_sender_batch_size)
+        mock_db.fetch_outbox_batch.assert_called_once_with(
+            mock_settings.kafka_sender_batch_size,
+            mock_settings.source_table,
+        )
         mock_producer.send.assert_not_called()
 
     def test_sends_messages_to_kafka(

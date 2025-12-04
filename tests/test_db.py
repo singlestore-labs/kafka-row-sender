@@ -366,12 +366,17 @@ class TestFetchOutboxBatch:
         ]
 
         db = Database(mock_settings)
-        result = db.fetch_outbox_batch(100)
+        result = db.fetch_outbox_batch(100, "test_table")
 
         assert len(result) == 1
         assert result[0]["source_table"] == "test_table"
         assert result[0]["source_watermark_id"] == 1
         assert result[0]["kafka_topic"] == "test_topic"
+        # Verify query includes source_table filter
+        query = mock_cursor.execute.call_args[0][0]
+        assert "WHERE source_table = %s" in query
+        params = mock_cursor.execute.call_args[0][1]
+        assert params == ("test_table", 100)
 
     @patch("kafka_row_sender.db.s2.connect")
     def test_returns_empty_when_no_entries(
@@ -394,7 +399,7 @@ class TestFetchOutboxBatch:
         mock_cursor.fetchall.return_value = []
 
         db = Database(mock_settings)
-        result = db.fetch_outbox_batch(100)
+        result = db.fetch_outbox_batch(100, "test_table")
 
         assert result == []
 

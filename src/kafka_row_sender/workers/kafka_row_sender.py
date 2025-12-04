@@ -94,7 +94,10 @@ class KafkaRowSenderWorker(BaseWorker):
         success/failure tracking with exponential backoff for retries.
         """
         # 1. Fetch batch from outbox
-        entries = self._db.fetch_outbox_batch(self._config.kafka_sender_batch_size)
+        entries = self._db.fetch_outbox_batch(
+            self._config.kafka_sender_batch_size,
+            self._config.source_table,
+        )
 
         if not entries:
             return

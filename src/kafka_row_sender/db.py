@@ -321,14 +321,16 @@ class Database:
             (source_table, new_watermark, new_watermark),
         )
 
-    def fetch_outbox_batch(self, batch_size: int) -> list[dict[str, Any]]:
+    def fetch_outbox_batch(self, batch_size: int, source_table: str) -> list[dict[str, Any]]:
         """
-        Fetch oldest unprocessed outbox entries.
+        Fetch oldest unprocessed outbox entries for a specific source table.
 
         Parameters
         ----------
         batch_size : int
             Maximum number of entries to fetch.
+        source_table : str
+            The source table to filter entries by.
 
         Returns
         -------
@@ -343,10 +345,11 @@ class Database:
                     SELECT source_table, source_watermark_id, kafka_topic,
                            kafka_key, payload, retry_count
                     FROM {outbox_table}
+                    WHERE source_table = %s
                     ORDER BY created_at
                     LIMIT %s
                     """,  # nosec B608
-                (batch_size,),
+                (source_table, batch_size),
             )
             column_names = [desc[0] for desc in cursor.description]
             rows = cursor.fetchall()
