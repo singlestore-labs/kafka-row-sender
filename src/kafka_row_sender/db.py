@@ -73,6 +73,31 @@ CREATE ROWSTORE TABLE IF NOT EXISTS {table_name} (
 """
 
 
+def get_init_sql(watermark_table: str, outbox_table: str) -> str:
+    """
+    Generate the SQL statements to initialize the infrastructure tables.
+
+    Parameters
+    ----------
+    watermark_table : str
+        Name for the watermark tracking table.
+    outbox_table : str
+        Name for the outbox table.
+
+    Returns
+    -------
+    str
+        SQL statements to create both tables.
+    """
+    quoted_watermark = _quote_identifier(watermark_table)
+    quoted_outbox = _quote_identifier(outbox_table)
+
+    watermark_sql = WATERMARK_TABLE_SQL.format(table_name=quoted_watermark).strip()
+    outbox_sql = OUTBOX_TABLE_SQL.format(table_name=quoted_outbox).strip()
+
+    return f"{watermark_sql};\n\n{outbox_sql};"
+
+
 def init_tables(config: InitSettings) -> InitResult:
     """
     Initialize the infrastructure tables for kafka-row-sender.

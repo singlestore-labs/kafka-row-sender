@@ -101,16 +101,11 @@ Your source table must have an auto-increment column (default: `WatermarkId`) th
 
 ## Usage
 
-kafka-row-sender provides two commands:
+kafka-row-sender provides the following subcommands:
 
-### Initialize Database Tables
+### run
 
-```bash
-# Initialize the infrastructure tables (only needs to be run once)
-kafka-row-sender init
-```
-
-### Run the Service
+Run the kafka-row-sender service. This is the default when no subcommand is specified.
 
 ```bash
 # Run with uv
@@ -124,6 +119,38 @@ kafka-row-sender
 ```
 
 The service runs continuously until stopped with `SIGTERM` or `SIGINT` (Ctrl+C). It handles graceful shutdown, ensuring in-flight messages are delivered before exiting.
+
+### init
+
+Initialize the database infrastructure tables. Only needs to be run once per database.
+
+```bash
+kafka-row-sender init
+```
+
+### init-sql
+
+Display the SQL statements used to initialize the database tables without executing them. Useful for manual review or execution in a different context.
+
+```bash
+# Display SQL with default table names
+kafka-row-sender init-sql
+
+# Customize table names
+kafka-row-sender init-sql --watermark-table my_watermark --outbox-table my_outbox
+```
+
+Options:
+- `--watermark-table`: Name for the watermark table (default: `kafka_row_sender_watermark`)
+- `--outbox-table`: Name for the outbox table (default: `kafka_row_sender_outbox`)
+
+### help
+
+Display help information.
+
+```bash
+kafka-row-sender help
+```
 
 ## Running Tests
 

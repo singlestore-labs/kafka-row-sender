@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from kafka_row_sender.config import InitSettings, Settings
 from kafka_row_sender.coordinator import Coordinator
-from kafka_row_sender.db import InitStatus, init_tables
+from kafka_row_sender.db import InitStatus, get_init_sql, init_tables
 
 
 def format_validation_errors(error: ValidationError) -> str:
@@ -52,6 +52,28 @@ def cmd_run(args: argparse.Namespace) -> int:
     except Exception as e:
         logger.exception(f"Fatal error: {e}")
         return 1
+
+
+def cmd_init_sql(args: argparse.Namespace) -> int:
+    """
+    Display the SQL used to initialize the database tables.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed command-line arguments.
+
+    Returns
+    -------
+    int
+        Exit code (0 for success).
+    """
+    watermark_table = args.watermark_table
+    outbox_table = args.outbox_table
+
+    sql = get_init_sql(watermark_table, outbox_table)
+    print(sql)
+    return 0
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -131,6 +153,34 @@ def create_parser() -> argparse.ArgumentParser:
         help="Initialize the database tables",
     )
     init_parser.set_defaults(func=cmd_init)
+
+    # 'init-sql' subcommand
+    init_sql_parser = subparsers.add_parser(
+        "init-sql",
+        help="Display the SQL used to initialize the database tables",
+    )
+    init_sql_parser.add_argument(
+        "--watermark-table",
+        default="kafka_row_sender_watermark",
+        help="Name for the watermark table (default: kafka_row_sender_watermark)",
+    )
+    init_sql_parser.add_argument(
+        "--outbox-table",
+        default="kafka_row_sender_outbox",
+        help="Name for the outbox table (default: kafka_row_sender_outbox)",
+    )
+    init_sql_parser.set_defaults(func=cmd_init_sql)
+
+    # 'help' subcommand
+    def cmd_help(args: argparse.Namespace) -> int:
+        parser.print_help()
+        return 0
+
+    help_parser = subparsers.add_parser(
+        "help",
+        help="Show this help message",
+    )
+    help_parser.set_defaults(func=cmd_help)
 
     return parser
 
